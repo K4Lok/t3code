@@ -2,6 +2,7 @@ import type { ChatFileAttachment } from "@t3tools/contracts";
 import type { Directory } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { msg } from "gt-react-native";
+import { Platform } from "react-native";
 
 import { m } from "../i18n/messages";
 import { beginForegroundHandoff } from "./foreground-handoff";
@@ -128,8 +129,13 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
         if (Sharing === null || disposed) return;
         const endHandoff = beginForegroundHandoff();
         try {
+          const mimeType =
+            attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream";
+          // Expo adds its preferred extension on iOS when the filename's case differs.
+          const inferTextType =
+            Platform.OS === "ios" && mimeType === "text/plain" && /\.txt$/i.test(attachment.name);
           const options: SharingOptions = {
-            mimeType: attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream",
+            ...(!inferTextType ? { mimeType } : {}),
             dialogTitle: attachment.name,
           };
           if (sourceIdentifier) {

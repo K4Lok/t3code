@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
+  platform: { OS: "android" as "android" | "ios" },
   directories: new Set<string>(),
   deleted: vi.fn(),
   download: vi.fn(),
@@ -11,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   open: vi.fn(),
   uuid: vi.fn(),
 }));
+
+vi.mock("react-native", () => ({ Platform: mocks.platform }));
 
 vi.mock("expo-file-system", () => {
   class Directory {
@@ -86,6 +89,7 @@ const input = {
 };
 
 beforeEach(() => {
+  mocks.platform.OS = "android";
   mocks.open.mockReset();
   mocks.open.mockResolvedValue(undefined);
   mocks.directories.clear();
@@ -131,6 +135,20 @@ describe("downloadAndShareAttachment", () => {
       },
     );
     expect(mocks.deleted).not.toHaveBeenCalled();
+  });
+
+  it.each(["ios", "android"] as const)("shares a literal text filename on %s", async (platform) => {
+    mocks.platform.OS = platform;
+    await downloadAndShareAttachment({
+      ...input,
+      attachment: { name: "Notes #42.TXT", mimeType: "text/plain; charset=utf-8" },
+      signal: new AbortController().signal,
+    });
+
+    expect(mocks.share).toHaveBeenCalledWith(expect.stringMatching(/\/Notes%20%2342\.TXT$/), {
+      dialogTitle: "Notes #42.TXT",
+      ...(platform === "android" ? { mimeType: "text/plain" } : {}),
+    });
   });
 
   it.each([
