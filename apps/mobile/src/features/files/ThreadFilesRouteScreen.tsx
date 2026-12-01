@@ -127,6 +127,7 @@ function FileHeader(props: {
     readonly title: string;
     readonly icon: string;
     readonly inline: boolean;
+    readonly disabled?: boolean;
     readonly onPress: () => unknown;
   }>;
 }) {
@@ -778,15 +779,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   // which covers GBK/GB18030; mobile never saves, so the decoded text cannot rewrite the file.
   const needsDecodedText =
     isProjectReadFileError(fileQuery.failure) && fileQuery.failure.failure === "binary_file";
-  const decodedTextResource = useMemo<AssetResource | null>(() => {
-    if (!needsDecodedText || targetPath === null || relativePath === null) return null;
+  const workspaceDownloadResource = useMemo<AssetResource | null>(() => {
+    if (targetPath === null || relativePath === null) return null;
     if (threadId !== null) {
       return { _tag: "media-file", threadId, path: targetPath, disposition: "attachment" };
     }
     return cwd === null
       ? null
       : { _tag: "draft-workspace-file", cwd, path: relativePath, disposition: "attachment" };
-  }, [needsDecodedText, targetPath, relativePath, threadId, cwd]);
+  }, [targetPath, relativePath, threadId, cwd]);
+  const decodedTextResource = needsDecodedText ? workspaceDownloadResource : null;
   const decodedTextUrlResult = useFreshAssetUrl(environmentId, decodedTextResource, 0);
   const decodedTextUrl =
     AsyncResult.isSuccess(decodedTextUrlResult) && !decodedTextUrlResult.waiting
@@ -832,7 +834,21 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           resource: assetPreview.resource,
         }
       : undefined;
-  const mediaActions = useMediaActions(mediaSource);
+  const textShareSource: MediaActionsSource | undefined =
+    canReadFiles &&
+    environmentId !== null &&
+    relativePath !== null &&
+    /\.txt$/i.test(relativePath) &&
+    workspaceDownloadResource !== null &&
+    ((fileData !== null && fileData.exists !== false) || decodedText !== null)
+      ? {
+          name: basename(relativePath),
+          mimeType: "text/plain",
+          environmentId,
+          resource: workspaceDownloadResource,
+        }
+      : undefined;
+  const mediaActions = useMediaActions(mediaSource ?? textShareSource);
   const videoSource: MediaVideoPreviewSource | null =
     environmentId !== null &&
     relativePath !== null &&
@@ -963,16 +979,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           } as const)
         : null,
       ...(mediaSource
-        ? mediaActions.actions
-            .filter(({ id }) => id !== "open-file")
-            .map((action) => ({
-              id: action.id,
-              title: action.title,
-              icon:
-                action.id === "save" ? ("square.and.arrow.up" as const) : ("doc.on.doc" as const),
-              inline: false,
-              onPress: action.run,
-            }))
+        ? []
         : [
             {
               id: "copy-path",
@@ -988,6 +995,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
                 ),
             } as const,
           ]),
+      ...mediaActions.actions
+        .filter(({ id }) => id !== "open-file")
+        .map((action) => ({
+          id: action.id,
+          title: action.title,
+          icon: action.id === "save" ? ("square.and.arrow.up" as const) : ("doc.on.doc" as const),
+          inline: false,
+          disabled: action.disabled === true,
+          onPress: action.run,
+        })),
       fileContents !== null
         ? ({
             id: "copy-contents",

@@ -1,10 +1,15 @@
 import type { ReactNode } from "react";
+import type { MediaActionsSource } from "../../lib/mediaActionsSource";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const { harness, stub } = vi.hoisted(() => ({
-  harness: { appBars: [] as Array<{ menus?: Array<{ items: Array<{ id: string }> }> }> },
+  harness: {
+    appBars: [] as Array<{ menus?: Array<{ items: Array<{ id: string }> }> }>,
+    mediaSource: undefined as MediaActionsSource | undefined,
+    fileExists: undefined as boolean | undefined,
+  },
   stub: () => null,
 }));
 
@@ -35,7 +40,14 @@ vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (atom: unknown) =>
     atom === "metadata"
       ? { data: { kind: "file" }, error: null, isSuccess: true, failure: null }
-      : { data: null, error: null, isSuccess: false, failure: null, refresh: async () => {} },
+      : atom === "read"
+        ? {
+            data: { contents: "", truncated: false, exists: harness.fileExists },
+            error: null,
+            isSuccess: true,
+            failure: null,
+          }
+        : { data: null, error: null, isSuccess: false, failure: null, refresh: async () => {} },
 }));
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
@@ -53,7 +65,12 @@ vi.mock("../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: "/repo" }),
 }));
 vi.mock("../../state/assets", () => ({ useFreshAssetUrl: () => ({ _tag: "Initial" }) }));
-vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
+vi.mock("../../state/mediaActions", () => ({
+  useMediaActions: (source: MediaActionsSource | undefined) => {
+    harness.mediaSource = source;
+    return { actions: source ? [{ id: "save", title: "Save or share", run: () => {} }] : [] };
+  },
+}));
 vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   Inspector: stub,
   useAdaptiveWorkspaceLayout: () => ({ toggleAuxiliaryPane: () => {} }),
@@ -116,13 +133,20 @@ vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: stub }));
 
 import { ThreadFileScreen } from "./ThreadFilesRouteScreen";
 
-function fileMenuIds(path: readonly string[]) {
+function fileMenuIds(path: readonly string[], options: { draft?: boolean; exists?: boolean } = {}) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   harness.appBars.length = 0;
+  harness.fileExists = options.exists;
   try {
-    const route = { params: { environmentId: "env", threadId: "thread", path: [...path] } };
+    const route = {
+      params: {
+        environmentId: "env",
+        ...(options.draft ? { cwd: "/repo" } : { threadId: "thread" }),
+        path: [...path],
+      },
+    };
     const props = { route } as unknown as Parameters<typeof ThreadFileScreen>[0];
     act(() => root.render(<ThreadFileScreen {...props} />));
     return harness.appBars.at(-1)?.menus?.[0]?.items.map((item) => item.id) ?? [];
@@ -134,4 +158,36 @@ function fileMenuIds(path: readonly string[]) {
 
 it("offers Open PDF for a workspace PDF with # in its name", () => {
   expect(fileMenuIds(["docs", "Invoice #42.pdf"])).toContain("open-pdf");
+});
+
+it("shares the original text file with its literal filename and keeps the copy actions", () => {
+  expect(fileMenuIds(["docs", "Notes #42.TXT"])).toEqual(
+    expect.arrayContaining(["save", "copy-path", "copy-contents"]),
+  );
+  expect(harness.mediaSource).toMatchObject({
+    name: "Notes #42.TXT",
+    mimeType: "text/plain",
+    resource: {
+      _tag: "media-file",
+      threadId: "thread",
+      path: "/repo/docs/Notes #42.TXT",
+      disposition: "attachment",
+    },
+  });
+});
+
+it("shares text files opened from a new task", () => {
+  expect(fileMenuIds(["notes.txt"], { draft: true })).toContain("save");
+  expect(harness.mediaSource).toMatchObject({
+    resource: {
+      _tag: "draft-workspace-file",
+      cwd: "/repo",
+      path: "notes.txt",
+      disposition: "attachment",
+    },
+  });
+});
+
+it("does not offer to share a missing text file", () => {
+  expect(fileMenuIds(["missing.txt"], { exists: false })).not.toContain("save");
 });
